@@ -97,6 +97,27 @@ class SegmentKMeansClustering:
             }
 
         return self.models
+    
+    def fit_predict(self, segment_features, reference_features):
+        """
+        Performs clustering relative to Trip_1 reference features.
+        
+        segment_features: [num_segments, feature_dim]
+        reference_features: [num_windows_in_trip1, feature_dim]
+        """
+
+        # Compute centroid of Trip_1 baseline
+        ref_centroid = reference_features.mean(axis=0)
+
+        # Compute distance features: difference between each segment and baseline
+        diff_vectors = segment_features - ref_centroid
+
+        # Run k-means on the difference vectors
+        kmeans = KMeans(n_clusters=self.num_clusters, random_state=self.random_state)
+        labels = kmeans.fit_predict(diff_vectors)
+
+        return labels
+
 
     # --------------------------------------------------------
     # Retrieve cluster assignments in a clean dictionary
