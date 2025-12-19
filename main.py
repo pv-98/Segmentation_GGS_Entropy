@@ -9,7 +9,14 @@ from data.dataloader import HexoskinDataLoader
 from data.preprocess import SignalPreprocessor
 from segmentation.segment import GGSSegmenter      
 from segmentation.feature_comparison import FeatureComparator  
-from clustering.k_means import SegmentKMeansClustering           
+from clustering.k_means import SegmentKMeansClustering
+
+from utils.plot_visualization import (
+    plot_segmentation,
+    plot_feature_clusters,
+    plot_centroids,
+    plot_preprocessed_signal
+)
 
 
 # ----------------------------
@@ -20,16 +27,42 @@ def ensure_dir(path: str):
     Path(path).mkdir(parents=True, exist_ok=True)
 
 
-def extract_signal_array(df: pd.DataFrame) -> np.ndarray:
+def extract_signal_array(df: pd.DataFrame, modality: str) -> np.ndarray:
     """
-    Extracts the main signal as a 1D numpy array.
-    Assumes the first numeric column is the signal.
-    Modify if your column names are known.
+    Extract correct signal based on modality.
     """
-    numeric_cols = df.select_dtypes(include=[np.number]).columns
-    if len(numeric_cols) == 0:
-        raise ValueError("No numeric columns found in dataframe.")
-    return df[numeric_cols[0]].to_numpy(dtype=float)
+    if modality == "ecg":
+        if "ECG_1" not in df.columns:
+            raise ValueError("ECG_1 column not found")
+        return df["ECG_1"].to_numpy(dtype=float)
+
+    elif modality == "abd":
+        if "rsp_abd" not in df.columns:
+            raise ValueError("rsp_abd column not found")
+        return df["rsp_abd"].to_numpy(dtype=float)
+
+    elif modality == "tho":
+        if "rsp_tho" not in df.columns:
+            raise ValueError("rsp_tho column not found")
+        return df["rsp_tho"].to_numpy(dtype=float)
+
+    elif modality == "acc":
+        required = ["acc_x", "acc_y", "acc_z"]
+        for c in required:
+            if c not in df.columns:
+                raise ValueError(f"{c} column not found")
+
+        acc_x = df["acc_x"].to_numpy(dtype=float)
+        acc_y = df["acc_y"].to_numpy(dtype=float)
+        acc_z = df["acc_z"].to_numpy(dtype=float)
+
+        # ✅ magnitude
+        acc_mag = np.sqrt(acc_x**2 + acc_y**2 + acc_z**2)
+        return acc_mag
+
+    else:
+        raise ValueError(f"Unknown modality: {modality}")
+
 
 
 def preprocess_by_modality(
@@ -112,12 +145,14 @@ def main():
                 continue
 
             try:
-                raw_signal = extract_signal_array(df_ref)
+                raw_signal = extract_signal_array(df_ref, modality=modality)
             except ValueError as e:
                 print(f"  {user_id} - {ref_trip} - {modality.upper()}: {e}")
                 continue
 
             proc_signal, fs = preprocess_by_modality(preprocessor, modality, raw_signal)
+
+            #plot_preprocessed_signal(raw=raw_signal, processed=proc_signal, fs=fs, title=f"{user_id} | {ref_trip} | {modality.upper()} Preprocessing")
 
             # Extract global (Trip_1) features: mean & entropy (no segmentation)
             ref_features = feature_comparator.extract_trip1_features(
@@ -147,7 +182,7 @@ def main():
                     continue
 
                 try:
-                    raw_signal = extract_signal_array(df_seg)
+                    raw_signal = extract_signal_array(df_seg, modality=modality)
                 except ValueError as e:
                     print(f"    {user_id} - {trip} - {modality.upper()}: {e}")
                     continue
@@ -190,6 +225,26 @@ def main():
                     segment_features=seg_features,
                     reference_features=ref_features
                 )  # array of 0/1
+
+                # plot_segmentation(
+                #     signal=proc_signal,
+                #     fs=fs,
+                #     segments=segments,
+                #     title=f"{user_id} | {trip} | {modality.upper()} Segmentation"
+                # )
+
+                # plot_feature_clusters(
+                #     segment_features=seg_features,
+                #     labels=labels,
+                #     title=f"{user_id} | {trip} | {modality.upper()} Clusters"
+                # )
+
+                # plot_centroids(
+                #     baseline_features=ref_features,
+                #     segment_features=seg_features,
+                #     segments=segments,
+                #     title=f"{user_id} | {trip} | {modality.upper()} Centroids"
+                # )
 
                 # (d) Store features into class 0 and class 1 containers
                 for feat_vec, label in zip(seg_features, labels):
