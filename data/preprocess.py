@@ -23,7 +23,7 @@ class SignalPreprocessor:
 
         # Bandpass filter ranges (Hz)
         self.filter_ranges = {
-            "ecg": (0.05, 120),
+            "ecg": (0.5, 120),
             "resp": (0.05, 3),
             "acc": (0.25, 20)
         }
