@@ -22,7 +22,9 @@ rad.json
 TestResults.xml
 
 #dataset
-*.dataset
+*.dataset/
 
 #outputs
-*.outputs
+*.outputs/
+
+*.__pycache__/
