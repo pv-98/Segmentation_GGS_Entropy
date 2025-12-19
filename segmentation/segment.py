@@ -102,7 +102,7 @@ class GGSSegmenter:
     # ----------------------------------------------------------------------
     # Segment a single modality
     # ----------------------------------------------------------------------
-    def segment_modality(self, signal, fs):
+    def segment_modality(self, signal, fs, modality=None):
         """
         Input:
             signal : 1D preprocessed numpy array
