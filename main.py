@@ -18,6 +18,12 @@ from utils.plot_visualization import (
     plot_preprocessed_signal
 )
 
+from utils.output_feature_visualization import (
+    plot_raw_feature_space,
+    plot_pca,
+    plot_tsne
+)
+from models.cv_trainer import run_fused_cv, run_global_cv, run_rf_cv, run_xgb_cv, run_per_modality_cv, run_late_fusion, run_global_modality_cv, run_global_late_fusion
 
 # ----------------------------
 # Helper functions
@@ -99,7 +105,7 @@ def main():
     output_dir = "outputs"
     ensure_dir(output_dir)
 
-    modalities = ["ecg", "abd", "tho", "acc"]
+    modalities = ["ecg", "abd", "tho"]
     ref_trip = "Trip_1"
     seg_trips = ["Trip_4", "Trip_5"]
 
@@ -127,6 +133,7 @@ def main():
     # Loop over users
     # ----------------------------
     for user_id, user_trips in all_data.items():
+    #or user_id, user_trips in list(all_data.items())[:1]:  # DEBUG: process only first user
         print(f"\n=== Processing {user_id} ===")
 
         # ---- 1) Build reference features from Trip_1 (baseline / normal) ----
@@ -226,32 +233,22 @@ def main():
                     reference_features=ref_features
                 )  # array of 0/1
 
-                # plot_segmentation(
-                #     signal=proc_signal,
-                #     fs=fs,
-                #     segments=segments,
-                #     title=f"{user_id} | {trip} | {modality.upper()} Segmentation"
-                # )
+                neuro_feats = feature_comparator.extract_segment_neuro_features(proc_signal, segments, fs, modality)
 
-                # plot_feature_clusters(
-                #     segment_features=seg_features,
-                #     labels=labels,
-                #     title=f"{user_id} | {trip} | {modality.upper()} Clusters"
-                # )
+                for nf, label in zip(neuro_feats, labels):
+                    if label == 0:
+                        class0_features[modality].append(nf)
+                    else:
+                        class1_features[modality].append(nf)
 
-                # plot_centroids(
-                #     baseline_features=ref_features,
-                #     segment_features=seg_features,
-                #     segments=segments,
-                #     title=f"{user_id} | {trip} | {modality.upper()} Centroids"
-                # )
+               
 
                 # (d) Store features into class 0 and class 1 containers
-                for feat_vec, label in zip(seg_features, labels):
-                    if label == 0:
-                        class0_features[modality].append(feat_vec)
-                    else:
-                        class1_features[modality].append(feat_vec)
+                # for feat_vec, label in zip(seg_features, labels):
+                #     if label == 0:
+                #         class0_features[modality].append(feat_vec)
+                #     else:
+                #         class1_features[modality].append(feat_vec)
 
     # ----------------------------
     # Save aggregated features
@@ -260,19 +257,106 @@ def main():
         if len(class0_features[modality]) > 0:
             class0_arr = np.vstack(class0_features[modality])
         else:
-            class0_arr = np.empty((0, 2))  # assuming 2D features: [mean, entropy]
+            class0_arr = np.empty((0,))  
 
         if len(class1_features[modality]) > 0:
             class1_arr = np.vstack(class1_features[modality])
         else:
-            class1_arr = np.empty((0, 2))
+            class1_arr = np.empty((0,))
 
-        np.save(os.path.join(output_dir, f"{modality}_class0.npy"), class0_arr)
-        np.save(os.path.join(output_dir, f"{modality}_class1.npy"), class1_arr)
+        np.save(os.path.join(output_dir, f"{modality}_class0_neuro.npy"), class0_arr)
+        np.save(os.path.join(output_dir, f"{modality}_class1_neuro.npy"), class1_arr)
 
         print(f"\nSaved {modality.upper()} features:")
         print(f"  class0: {class0_arr.shape}")
         print(f"  class1: {class1_arr.shape}")
+
+        #plot_raw_feature_space(class0_arr, class1_arr, f"{modality.upper()} – Raw Feature Space", modality, output_dir)
+        #plot_pca(class0_arr, class1_arr, f"{modality.upper()} – PCA", modality, output_dir)
+        #plot_tsne(class0_arr, class1_arr, f"{modality.upper()} – t-SNE", modality, output_dir)
+    
+
+
+
+
+    for mod in ["ecg","abd","tho"]:
+        run_per_modality_cv(mod)
+
+    run_late_fusion()
+
+    # print("\n================ MULTIMODAL XGB CROSS-VALIDATION ================")
+    # run_xgb_cv(k=5)
+    # print("\n================ MULTIMODAL RF CROSS-VALIDATION ================")
+    # run_rf_cv(k=5)
+
+
+    # print("\n================ GLOBAL (NO SEGMENTATION) FEATURES ================")
+
+    # global_X, global_y = [], []
+
+    # for user_id, user_trips in all_data.items():
+    #     print(f"\n--- Global features for {user_id} ---")
+    #     for trip in ["Trip_1","Trip_4","Trip_5"]:
+    #         label = 0 if trip=="Trip_1" else 1
+    #         if trip not in user_trips: continue
+
+    #         for mod in modalities:
+    #             df = user_trips[trip].get(mod,pd.DataFrame())
+    #             if df.empty: continue
+    #             raw = extract_signal_array(df,mod)
+    #             proc,fs = preprocess_by_modality(preprocessor,mod,raw)
+    #             feat = feature_comparator.extract_segment_neuro_features(proc,fs,mod)
+    #             global_X.append(feat)
+    #             global_y.append(label)
+
+    # global_X = np.vstack(global_X)
+    # global_y = np.array(global_y)
+
+    # np.save("outputs/global_X_neuro.npy",global_X)
+    # np.save("outputs/global_y_neuro.npy",global_y)
+
+    # print("Global X:",global_X.shape)
+    # run_global_cv(k=5,epochs=40,batch_size=64)
+
+
+    print("\n================ GLOBAL NO-SEGMENTATION FEATURES =================")
+
+    global_feats = {m: {"X":[], "y":[]} for m in modalities}
+
+    for user_id, user_trips in all_data.items():
+        for trip in ["Trip_1","Trip_4","Trip_5"]:
+            if trip not in user_trips: 
+                continue
+            label = 0 if trip=="Trip_1" else 1
+
+            for mod in modalities:
+                df = user_trips[trip].get(mod,pd.DataFrame())
+                if df.empty: continue
+
+                raw = extract_signal_array(df,mod)
+                proc,fs = preprocess_by_modality(preprocessor,mod,raw)
+
+                f = feature_comparator.extract_global_trip_features(proc,fs,mod)
+                if f is None: continue
+
+                global_feats[mod]["X"].append(f)
+                global_feats[mod]["y"].append(label)
+    
+    for mod in modalities:
+        X = np.vstack(global_feats[mod]["X"])
+        y = np.array(global_feats[mod]["y"])
+        np.save(f"outputs/{mod}_global_X_neuro.npy",X)
+        np.save(f"outputs/{mod}_global_y_neuro.npy",y)
+        print(f"{mod.upper()} GLOBAL:",X.shape)
+
+    for m in modalities:
+        run_global_modality_cv(m)
+
+    run_global_late_fusion()
+
+
+
+
 
 
 if __name__ == "__main__":

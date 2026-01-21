@@ -1,5 +1,6 @@
 import numpy as np
 from antropy import sample_entropy
+from segmentation.physiological_features import extract_ecg_hrv, respiration_rate, acc_rms, extract_ecg_all_features, extract_resp_all_features
 
 
 class FeatureComparator:
@@ -26,71 +27,104 @@ class FeatureComparator:
     # -----------------------------------------------------------
     # Trip_1 baseline features
     # -----------------------------------------------------------
+
     def extract_trip1_features(self, signal, fs, modality=None):
+    
         win = int(self.win_sec * fs)
         step = int(self.step_sec * fs)
 
         feats = []
 
-        for start in range(0, len(signal) - win, step):
-            seg = signal[start:start + win]
+        for start in range(0, len(signal)-win, step):
+            seg = signal[start:start+win]
 
             mean_val = np.mean(seg)
-            std_val = np.std(seg)
+            std = np.std(seg)
+            try:
+                se = sample_entropy(seg/(0.2*std), order=2) if std>1e-8 else np.nan
+            except:
+                se = np.nan
 
-            if std_val < 1e-8 or len(seg) < 10:
-                sampEn = np.nan
+            # ---------------- ECG ----------------
+            if modality=="ecg":
+                rr, hrm = extract_ecg_hrv(seg,fs)
+                feats.append([mean_val,se])
+
+            # ---------------- Resp ----------------
+            elif modality in ["abd","tho"]:
+                rr = respiration_rate(seg,fs)
+                feats.append([mean_val,se])
+
+            # ---------------- ACC -----------------
             else:
-                try:
-                    sampEn = sample_entropy(seg / (0.2 * std_val), order=2)
-                except:
-                    sampEn = np.nan
+                rms = acc_rms(seg)
+                feats.append([mean_val,se])
 
-            feats.append([mean_val, sampEn])
-
-        feats = np.asarray(feats)
-
-        # Column-wise NaN replacement
-        col_means = np.nanmean(feats, axis=0)
-        inds = np.where(np.isnan(feats))
-        feats[inds] = np.take(col_means, inds[1])
-
+        feats = np.nan_to_num(feats, nan=np.nanmean(feats,axis=0))
         return self._safe_zscore(feats)
 
-    # -----------------------------------------------------------
-    # Segment-level features (CRITICAL FIX)
-    # -----------------------------------------------------------
-    def extract_segment_features(self, signal, segments, fs, modality=None):
-        features = []
+    
 
-        for (s, e) in segments:
+    # -----------------------------------------------------------
+    # Segment-level features 
+    # -----------------------------------------------------------
+    
+    def extract_segment_features(self, signal, segments, fs, modality):
+        F = []
+        for s,e in segments:
             seg = signal[s:e]
+            mean_val = np.mean(seg)
+            std = np.std(seg)
+            try:
+                se = sample_entropy(seg/(0.2*std), order=2) if std>1e-8 else np.nan
+            except:
+                se = np.nan
 
-            if len(seg) < 10:
-                features.append([np.nan, np.nan])
+            if modality=="ecg":
+                rr, hrm = extract_ecg_hrv(seg,fs)
+                F.append([mean_val,se])
+
+            elif modality in ["abd","tho"]:
+                rr = respiration_rate(seg,fs)
+                F.append([mean_val,se])
+
+            else:
+                rms = acc_rms(seg)
+                F.append([mean_val,se])
+
+        F = np.nan_to_num(F, nan=np.nanmean(F,axis=0))
+        return self._safe_zscore(F)
+    
+    def extract_global_trip_features(self, signal, fs, modality):
+        # Use the SAME physiological features but over the WHOLE trip
+        return self.extract_segment_neuro_features(signal, [(0,len(signal))], fs, modality)[0]
+    
+    def extract_segment_neuro_features(self, signal, segments, fs, modality):
+        F = []
+        print(f"\n[DEBUG] {modality.upper()} | fs={fs} | num_segments={len(segments)}")
+        for i, (s,e) in enumerate(segments):
+            seg = signal[s:e]
+            print(f"  Segment {i}: length={len(seg)/fs:.2f} sec")
+
+            if modality == "ecg":
+                feat = extract_ecg_all_features(seg, fs)
+            elif modality in ["abd","tho"]:
+                feat = extract_resp_all_features(seg, fs)
+            else:
                 continue
 
-            mean_val = np.mean(seg)
-            std_val = np.std(seg)
-
-            if std_val < 1e-8:
-                sampEn = np.nan
+            if feat is None:
+                print("     ⚠ Feature extraction FAILED")
             else:
-                try:
-                    sampEn = sample_entropy(seg / (0.2 * std_val), order=2)
-                except:
-                    sampEn = np.nan
+                print("     ✓ Feature dim:", feat.shape)
+                F.append(feat)
 
-            features.append([mean_val, sampEn])
+        if len(F)==0:
+            print(f"⚠ NO FEATURES FOR {modality.upper()}")
+            return np.empty((0,))
+        return np.vstack(F)
+    
 
-        features = np.asarray(features)
 
-        # 🔒 Safe NaN handling
-        col_means = np.nanmean(features, axis=0)
-        col_means[np.isnan(col_means)] = 0.0
 
-        inds = np.where(np.isnan(features))
-        features[inds] = np.take(col_means, inds[1])
 
-        # 🔒 Safe normalization
-        return self._safe_zscore(features)

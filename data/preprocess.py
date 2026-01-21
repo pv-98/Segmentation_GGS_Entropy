@@ -1,5 +1,5 @@
 import numpy as np
-from scipy.signal import butter, filtfilt, iirnotch
+from scipy.signal import butter, filtfilt, iirnotch, resample
 
 
 class SignalPreprocessor:
@@ -15,15 +15,16 @@ class SignalPreprocessor:
         self.powerline_freq = powerline_freq
 
         # Sampling rates (Hz)
+        self.target_fs = 128
         self.fs_dict = {
-            "ecg": 256,
-            "resp": 128,
-            "acc": 64
+            "ecg": self.target_fs,
+            "resp": self.target_fs,
+            "acc": self.target_fs
         }
 
         # Bandpass filter ranges (Hz)
         self.filter_ranges = {
-            "ecg": (0.5, 120),
+            "ecg": (0.5, 40),
             "resp": (0.05, 3),
             "acc": (0.25, 20)
         }
@@ -72,40 +73,50 @@ class SignalPreprocessor:
     # ECG preprocessing (Bandpass + Notch)
     # -------------------------------------------------
     def preprocess_ecg(self, ecg_signal):
-        fs = self.fs_dict["ecg"]
+        orig_fs = self.fs_dict["ecg"]
         lowcut, highcut = self.filter_ranges["ecg"]
 
         # 1) Bandpass
         filtered = self.butter_bandpass_filter(
-            ecg_signal, lowcut, highcut, fs, order=4
+            ecg_signal, lowcut, highcut, orig_fs, order=4
         )
 
         # 2) Notch (50/60 Hz)
-        filtered = self.notch_filter(filtered, fs)
+        #filtered = self.notch_filter(filtered, orig_fs)
 
         # 3) Normalize
-        return self.normalize_signal(filtered)
+        filtered = self.normalize_signal(filtered)
+        return self.downsample(filtered, orig_fs)
 
     # -------------------------------------------------
     # Respiration preprocessing
     # -------------------------------------------------
     def preprocess_resp(self, resp_signal):
-        fs = self.fs_dict["resp"]
+        orig_fs = self.fs_dict["resp"]
         lowcut, highcut = self.filter_ranges["resp"]
 
         filtered = self.butter_bandpass_filter(
-            resp_signal, lowcut, highcut, fs, order=4
+            resp_signal, lowcut, highcut, orig_fs, order=4
         )
-        return self.normalize_signal(filtered)
+        filtered = self.normalize_signal(filtered)
+
+        return self.downsample(filtered, orig_fs)
 
     # -------------------------------------------------
     # Accelerometer preprocessing
     # -------------------------------------------------
     def preprocess_acc(self, acc_signal):
-        fs = self.fs_dict["acc"]
+        orig_fs = self.fs_dict["acc"]
         lowcut, highcut = self.filter_ranges["acc"]
 
         filtered = self.butter_bandpass_filter(
-            acc_signal, lowcut, highcut, fs, order=4
+            acc_signal, lowcut, highcut, orig_fs, order=4
         )
-        return self.normalize_signal(filtered)
+        filtered = self.normalize_signal(filtered)
+        return self.downsample(filtered, orig_fs)
+    
+    def downsample(self, signal, orig_fs, target_fs=128):
+        if orig_fs == target_fs:
+            return signal
+        n = int(len(signal) * target_fs / orig_fs)
+        return resample(signal, n)

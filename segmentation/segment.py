@@ -1,6 +1,8 @@
 import numpy as np
 from antropy import sample_entropy
 from numpy.linalg import slogdet
+from segmentation.physiological_features import extract_ecg_hrv, respiration_rate, acc_rms
+
 
 
 class GGSSegmenter:
@@ -68,56 +70,83 @@ class GGSSegmenter:
         return sorted(segments, key=lambda x: x[0])
 
     # ----------------------------------------------------------------------
-    # Sliding window features (mean + SampEn)
+    # Sliding window features 
     # ----------------------------------------------------------------------
-    def _sliding_features(self, signal, fs):
+    def _sliding_features(self, signal, fs, modality):
         win = int(self.win_sec * fs)
         step = int(self.step_sec * fs)
 
-        means, entropies, timestamps = [], [], []
+        feats, ts = [], []
 
-        for start in range(0, len(signal) - win, step):
-            win_sig = signal[start:start + win]
-            means.append(np.mean(win_sig))
+        for start in range(0, len(signal)-win, step):
+            seg = signal[start:start+win]
 
-            std_val = np.std(win_sig)
-            if std_val < 1e-8:
+            mean_val = np.mean(seg)
+            std = np.std(seg)
+            try:
+                se = sample_entropy(seg/(0.2*std), order=2) if std>1e-8 else np.nan
+            except:
                 se = np.nan
-            else:
-                try:
-                    se = sample_entropy(win_sig / (0.2 * std_val), order=2)
-                except:
-                    se = np.nan
 
-            entropies.append(se)
-            timestamps.append(start + win // 2)
+            if modality=="ecg":
+                rr, hrm = extract_ecg_hrv(seg,fs)
+                feats.append([mean_val, se])
 
-        entropies = np.nan_to_num(entropies, nan=np.nanmean(entropies))
 
-        feats = np.column_stack([means, entropies])
-        feats = (feats - feats.mean(axis=0)) / (feats.std(axis=0) + 1e-8)
+            elif modality in ["abd","tho"]:
+                rr = respiration_rate(seg, fs)
+                feats.append([mean_val, se])
 
-        return feats, np.array(timestamps)
+            else:  # ACC
+                rms = acc_rms(seg)
+                feats.append([mean_val, se])
+
+            ts.append(start+win//2)
+
+        feats = np.nan_to_num(feats, nan=np.nanmean(feats,axis=0))
+        feats = (feats-feats.mean(axis=0))/(feats.std(axis=0)+1e-8)
+        return np.asarray(feats), np.asarray(ts)
+
 
     # ----------------------------------------------------------------------
     # Segment a single modality
     # ----------------------------------------------------------------------
+    # def segment_modality(self, signal, fs, modality=None):
+    #     """
+    #     Input:
+    #         signal : 1D preprocessed numpy array
+    #         fs      : sampling rate of this modality
+    #     Output:
+    #         dict: {segments, timestamps, features}
+    #     """
+    #     feats, ts = self._sliding_features(signal, fs, modality)
+    #     segs = self._ggs(feats)
+
+    #     return {
+    #         "segments": segs,
+    #         "timestamps": ts,
+    #         "features": feats
+    #     }
+
     def segment_modality(self, signal, fs, modality=None):
-        """
-        Input:
-            signal : 1D preprocessed numpy array
-            fs      : sampling rate of this modality
-        Output:
-            dict: {segments, timestamps, features}
-        """
-        feats, ts = self._sliding_features(signal, fs)
-        segs = self._ggs(feats)
+        feats, ts = self._sliding_features(signal, fs, modality)
+
+        frame_segs = self._ggs(feats)
+
+        # Convert frame indices → sample indices
+        sample_segs = []
+        for i,j in frame_segs:
+            s = ts[i] - int(self.win_sec*fs//2)
+            e = ts[j-1] + int(self.win_sec*fs//2)
+            s = max(0, s); e = min(len(signal), e)
+            sample_segs.append((s,e))
 
         return {
-            "segments": segs,
+            "segments": sample_segs,
             "timestamps": ts,
             "features": feats
         }
+
 
     # ----------------------------------------------------------------------
     # Segment Trip_4 & Trip_5 for all modalities
